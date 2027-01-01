@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- Added Google Antigravity CLI (`agy`) as a first-class execution harness (`defaultRunner: "antigravity"`, `[agent=antigravity]` / `[agent=agy]`, label routing, per-session workspace MCP config, `--add-dir` shared workspace paths, `--effort`, and `--conversation` session resume).
+
 ### Fixed
 
 - Updated the egress proxy’s node-forge dependency to 1.6.0 for upstream certificate and PEM parsing hardening. ([SEC2-42](https://linear.app/cyrusai/issue/SEC2-42), [#1686](https://github.com/cyrusagents/cyrus/pull/1686))

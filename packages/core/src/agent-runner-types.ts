@@ -506,6 +506,12 @@ export interface AgentRunnerConfig {
 	opencodeStateScope?: OpenCodeStateScope;
 	/** Stable key used when opencodeStateScope is repository. */
 	opencodeStateKey?: string;
+	/** Reasoning effort level for Antigravity (`agy --effort`). */
+	antigravityEffort?: string;
+	/** Extra workspace directories passed to Antigravity (`agy --add-dir`). */
+	antigravityAddDirs?: string[];
+	/** Custom path to the Antigravity (`agy`) executable. */
+	antigravityPath?: string;
 	/** AI model to use (e.g., "opus", "sonnet", "haiku") */
 	model?: string;
 	/** Fallback model if primary is unavailable */

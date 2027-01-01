@@ -44,6 +44,11 @@ const RELOAD_MERGED_KEYS = [
 	"opencodeDefaultFallbackModel",
 	"opencode",
 	"inferOpenCodeRunnerFromProviderModel",
+	"antigravityDefaultModel",
+	"antigravityDefaultFallbackModel",
+	"antigravityEffort",
+	"antigravityAddDirs",
+	"antigravityBinaryPath",
 	"defaultRunner",
 	"promptDefaults",
 	"defaultModel",
@@ -343,6 +348,15 @@ export class ConfigManager extends EventEmitter {
 				inferOpenCodeRunnerFromProviderModel:
 					parsedConfig.inferOpenCodeRunnerFromProviderModel ??
 					this.config.inferOpenCodeRunnerFromProviderModel,
+				antigravityDefaultModel:
+					parsedConfig.antigravityDefaultModel ??
+					this.config.antigravityDefaultModel,
+				antigravityDefaultFallbackModel:
+					parsedConfig.antigravityDefaultFallbackModel ??
+					this.config.antigravityDefaultFallbackModel,
+				antigravityEffort: parsedConfig.antigravityEffort,
+				antigravityAddDirs: parsedConfig.antigravityAddDirs,
+				antigravityBinaryPath: parsedConfig.antigravityBinaryPath,
 				defaultRunner: parsedConfig.defaultRunner || this.config.defaultRunner,
 				promptDefaults:
 					parsedConfig.promptDefaults || this.config.promptDefaults,

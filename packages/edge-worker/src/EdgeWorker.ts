@@ -5,6 +5,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { LinearClient } from "@linear/sdk";
+import { AntigravityRunner } from "cyrus-antigravity-runner";
 import type {
 	McpServerConfig,
 	SDKMessage,
@@ -374,12 +375,20 @@ export class EdgeWorker extends EventEmitter {
 	): EdgeWorkerConfig {
 		const resolveList = (paths: string[] | undefined): string[] | undefined =>
 			paths ? paths.map(resolvePath) : undefined;
+		const resolveOptionalBinary = (
+			binPath: string | undefined,
+		): string | undefined =>
+			binPath?.startsWith("~/") ? resolvePath(binPath) : binPath;
 		return {
 			...config,
 			slackMcpConfigs: resolveList(config.slackMcpConfigs),
 			zulipMcpConfigs: resolveList(config.zulipMcpConfigs),
 			linearMcpConfigs: resolveList(config.linearMcpConfigs),
 			githubMcpConfigs: resolveList(config.githubMcpConfigs),
+			antigravityAddDirs: resolveList(config.antigravityAddDirs),
+			antigravityBinaryPath: resolveOptionalBinary(
+				config.antigravityBinaryPath,
+			),
 		};
 	}
 
@@ -1032,7 +1041,8 @@ export class EdgeWorker extends EventEmitter {
 			session.geminiSessionId ??
 			session.codexSessionId ??
 			session.cursorSessionId ??
-			session.opencodeSessionId;
+			session.opencodeSessionId ??
+			session.antigravitySessionId;
 		if (!resumeId) throw new Error(`${label} session has no resumable runner`);
 		if (!existsSync(session.workspace.path))
 			throw new Error(`${label} workspace no longer exists`);
@@ -5443,7 +5453,8 @@ ${request.trim() || "(No instructions supplied. Ask for clarification before mak
 				session.geminiSessionId ??
 				session.codexSessionId ??
 				session.cursorSessionId ??
-				session.opencodeSessionId)
+				session.opencodeSessionId ??
+				session.antigravitySessionId)
 			: undefined;
 		const allowedDirectories = [
 			...new Set([
@@ -6749,6 +6760,16 @@ ${request.trim() || "(No instructions supplied. Ask for clarification before mak
 				return new CursorRunner(config);
 			case "opencode":
 				return new OpenCodeRunner(config);
+			case "antigravity":
+				return new AntigravityRunner({
+					...config,
+					antigravityEffort:
+						config.antigravityEffort ?? this.config.antigravityEffort,
+					antigravityAddDirs:
+						config.antigravityAddDirs ?? this.config.antigravityAddDirs,
+					antigravityPath:
+						config.antigravityPath ?? this.config.antigravityBinaryPath,
+				});
 			default:
 				throw new Error(`Unknown runner type: ${runnerType satisfies never}`);
 		}
@@ -7251,13 +7272,16 @@ ${request.trim() || "(No instructions supplied. Ask for clarification before mak
 						? "cursor"
 						: session.opencodeSessionId
 							? "opencode"
-							: null;
+							: session.antigravitySessionId
+								? "antigravity"
+								: null;
 		const runnerSessionId =
 			session.claudeSessionId ??
 			session.geminiSessionId ??
 			session.codexSessionId ??
 			session.cursorSessionId ??
 			session.opencodeSessionId ??
+			session.antigravitySessionId ??
 			null;
 
 		const sessionSource = session.id.startsWith("github-")
@@ -8766,13 +8790,16 @@ ${input.userComment}
 		const hasCursorSession = !isNewSession && Boolean(session.cursorSessionId);
 		const hasOpenCodeSession =
 			!isNewSession && Boolean(session.opencodeSessionId);
+		const hasAntigravitySession =
+			!isNewSession && Boolean(session.antigravitySessionId);
 		const needsNewSession =
 			isNewSession ||
 			(!hasClaudeSession &&
 				!hasGeminiSession &&
 				!hasCodexSession &&
 				!hasCursorSession &&
-				!hasOpenCodeSession);
+				!hasOpenCodeSession &&
+				!hasAntigravitySession);
 
 		// Fetch system prompt based on labels
 
@@ -8817,7 +8844,9 @@ ${input.userComment}
 						? session.codexSessionId
 						: session.cursorSessionId
 							? session.cursorSessionId
-							: session.opencodeSessionId;
+							: session.opencodeSessionId
+								? session.opencodeSessionId
+								: session.antigravitySessionId;
 
 		console.log(
 			`[resumeAgentSession] needsNewSession=${needsNewSession}, resumeSessionId=${resumeSessionId ?? "none"}`,

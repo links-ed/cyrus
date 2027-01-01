@@ -46,6 +46,11 @@ describe("JSON Schema export", () => {
 				"opencodeDefaultModel",
 				"opencodeDefaultFallbackModel",
 				"inferOpenCodeRunnerFromProviderModel",
+				"antigravityDefaultModel",
+				"antigravityDefaultFallbackModel",
+				"antigravityEffort",
+				"antigravityAddDirs",
+				"antigravityBinaryPath",
 				"defaultRunner",
 				"defaultModel",
 				"defaultFallbackModel",
@@ -83,6 +88,7 @@ describe("JSON Schema export", () => {
 				"codex",
 				"cursor",
 				"opencode",
+				"antigravity",
 			]);
 		});
 
