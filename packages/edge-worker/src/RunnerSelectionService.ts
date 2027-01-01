@@ -67,6 +67,9 @@ export class RunnerSelectionService {
 		if (runnerType === "opencode") {
 			return this.config.opencodeDefaultModel;
 		}
+		if (runnerType === "antigravity") {
+			return this.config.antigravityDefaultModel;
+		}
 		return this.config.codexDefaultModel || "gpt-6.2-sol";
 	}
 
@@ -95,6 +98,9 @@ export class RunnerSelectionService {
 		}
 		if (runnerType === "opencode") {
 			return this.config.opencodeDefaultFallbackModel;
+		}
+		if (runnerType === "antigravity") {
+			return this.config.antigravityDefaultFallbackModel;
 		}
 		return "gpt-5";
 	}
@@ -160,6 +166,7 @@ export class RunnerSelectionService {
 			codex: this.getDefaultModelForRunner("codex"),
 			cursor: this.getDefaultModelForRunner("cursor"),
 			opencode: this.getDefaultModelForRunner("opencode"),
+			antigravity: this.getDefaultModelForRunner("antigravity"),
 		};
 		const defaultFallbackByRunner: Record<RunnerType, string | undefined> = {
 			claude: this.getDefaultFallbackModelForRunner("claude"),
@@ -167,6 +174,7 @@ export class RunnerSelectionService {
 			codex: this.getDefaultFallbackModelForRunner("codex"),
 			cursor: this.getDefaultFallbackModelForRunner("cursor"),
 			opencode: this.getDefaultFallbackModelForRunner("opencode"),
+			antigravity: this.getDefaultFallbackModelForRunner("antigravity"),
 		};
 
 		const isCodexModel = (model: string): boolean =>
@@ -183,6 +191,13 @@ export class RunnerSelectionService {
 				isOpenCodeProviderModel(normalizedModel)
 			) {
 				return "opencode";
+			}
+			if (
+				normalizedModel.startsWith("gemini-4-") ||
+				normalizedModel.startsWith("gemini-helium") ||
+				normalizedModel.startsWith("gemini-pro-orchestrator")
+			) {
+				return "antigravity";
 			}
 			if (normalizedModel.startsWith("gemini")) return "gemini";
 			if (
@@ -236,6 +251,9 @@ export class RunnerSelectionService {
 			if (runnerType === "opencode") {
 				return defaultFallbackByRunner.opencode;
 			}
+			if (runnerType === "antigravity") {
+				return defaultFallbackByRunner.antigravity;
+			}
 			if (isCodexModel(normalizedModel)) {
 				return "gpt-5.2-codex";
 			}
@@ -244,6 +262,7 @@ export class RunnerSelectionService {
 
 		const resolveRunnerFromName = (name?: string): RunnerType | undefined => {
 			if (!name) return undefined;
+			if (name === "antigravity" || name === "agy") return "antigravity";
 			if (name === "opencode") return "opencode";
 			if (name === "cursor") return "cursor";
 			if (name === "codex" || name === "openai") return "codex";
@@ -255,6 +274,12 @@ export class RunnerSelectionService {
 		const resolveAgentFromLabel = (
 			lowercaseLabels: string[],
 		): RunnerType | undefined => {
+			if (
+				lowercaseLabels.includes("antigravity") ||
+				lowercaseLabels.includes("agy")
+			) {
+				return "antigravity";
+			}
 			if (lowercaseLabels.includes("opencode")) {
 				return "opencode";
 			}

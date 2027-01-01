@@ -256,6 +256,22 @@ export class WorkerService {
 				parseBooleanEnv(
 					process.env.CYRUS_INFER_OPENCODE_RUNNER_FROM_PROVIDER_MODEL,
 				) ?? edgeConfig.inferOpenCodeRunnerFromProviderModel,
+			antigravityDefaultModel:
+				process.env.CYRUS_ANTIGRAVITY_DEFAULT_MODEL ||
+				edgeConfig.antigravityDefaultModel,
+			antigravityDefaultFallbackModel:
+				process.env.CYRUS_ANTIGRAVITY_DEFAULT_FALLBACK_MODEL ||
+				edgeConfig.antigravityDefaultFallbackModel,
+			antigravityEffort:
+				process.env.CYRUS_ANTIGRAVITY_EFFORT || edgeConfig.antigravityEffort,
+			antigravityAddDirs: process.env.CYRUS_ANTIGRAVITY_ADD_DIRS
+				? process.env.CYRUS_ANTIGRAVITY_ADD_DIRS.split(",")
+						.map((d) => d.trim())
+						.filter(Boolean)
+				: edgeConfig.antigravityAddDirs,
+			antigravityBinaryPath:
+				process.env.CYRUS_ANTIGRAVITY_BINARY_PATH ||
+				edgeConfig.antigravityBinaryPath,
 			defaultRunner:
 				(process.env.CYRUS_DEFAULT_RUNNER as
 					| "claude"
@@ -263,6 +279,7 @@ export class WorkerService {
 					| "codex"
 					| "cursor"
 					| "opencode"
+					| "antigravity"
 					| undefined) || edgeConfig.defaultRunner,
 			webhookBaseUrl: process.env.CYRUS_BASE_URL,
 			serverPort: parsePort(process.env.CYRUS_SERVER_PORT, DEFAULT_SERVER_PORT),

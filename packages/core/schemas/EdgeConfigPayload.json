@@ -607,9 +607,27 @@
 			},
 			"additionalProperties": false
 		},
+		"antigravityDefaultModel": {
+			"type": "string"
+		},
+		"antigravityDefaultFallbackModel": {
+			"type": "string"
+		},
+		"antigravityEffort": {
+			"type": "string"
+		},
+		"antigravityAddDirs": {
+			"type": "array",
+			"items": {
+				"type": "string"
+			}
+		},
+		"antigravityBinaryPath": {
+			"type": "string"
+		},
 		"defaultRunner": {
 			"type": "string",
-			"enum": ["claude", "gemini", "codex", "cursor", "opencode"]
+			"enum": ["claude", "gemini", "codex", "cursor", "opencode", "antigravity"]
 		},
 		"defaultModel": {
 			"type": "string"

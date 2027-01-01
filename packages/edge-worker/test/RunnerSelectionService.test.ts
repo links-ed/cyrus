@@ -143,4 +143,47 @@ describe("RunnerSelectionService", () => {
 		expect(selection.runnerType).toBe("claude");
 		expect(selection.modelOverride).toBe("sonnet");
 	});
+
+	it("supports explicit Antigravity default runner without requiring model config", () => {
+		const service = new RunnerSelectionService({
+			defaultRunner: "antigravity",
+		} as EdgeWorkerConfig);
+
+		expect(service.getDefaultRunner()).toBe("antigravity");
+		expect(service.getDefaultModelForRunner("antigravity")).toBeUndefined();
+		expect(
+			service.getDefaultFallbackModelForRunner("antigravity"),
+		).toBeUndefined();
+	});
+
+	it("selects Antigravity runner via description tag [agent=antigravity] or [agent=agy]", () => {
+		const service = new RunnerSelectionService({
+			antigravityDefaultModel: "gemini-4-neon-high",
+		} as EdgeWorkerConfig);
+
+		const byFull = service.determineRunnerSelection([], "[agent=antigravity]");
+		expect(byFull.runnerType).toBe("antigravity");
+		expect(byFull.modelOverride).toBe("gemini-4-neon-high");
+
+		const byShort = service.determineRunnerSelection(
+			[],
+			"[agent=agy]\n[model=gemini-4-neon-xhigh]",
+		);
+		expect(byShort.runnerType).toBe("antigravity");
+		expect(byShort.modelOverride).toBe("gemini-4-neon-xhigh");
+	});
+
+	it("selects Antigravity via label while keeping gemini-2.5 on the gemini runner", () => {
+		const service = new RunnerSelectionService({} as EdgeWorkerConfig);
+
+		const agyLabel = service.determineRunnerSelection([
+			"antigravity/gemini-4-neon-high",
+		]);
+		expect(agyLabel.runnerType).toBe("antigravity");
+		expect(agyLabel.modelOverride).toBe("gemini-4-neon-high");
+
+		const geminiLabel = service.determineRunnerSelection(["gemini-2.5-pro"]);
+		expect(geminiLabel.runnerType).toBe("gemini");
+		expect(geminiLabel.modelOverride).toBe("gemini-2.5-pro");
+	});
 });

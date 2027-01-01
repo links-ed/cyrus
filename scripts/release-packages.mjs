@@ -47,6 +47,10 @@ export const releasePackages = [
 		directory: "packages/simple-agent-runner",
 		name: "cyrus-simple-agent-runner",
 	},
+	{
+		directory: "packages/antigravity-runner",
+		name: "cyrus-antigravity-runner",
+	},
 	{ directory: "packages/opencode-runner", name: "cyrus-opencode-runner" },
 	{ directory: "packages/codex-runner", name: "cyrus-codex-runner" },
 	{ directory: "packages/cursor-runner", name: "cyrus-cursor-runner" },

@@ -9,6 +9,7 @@ export const RunnerTypeSchema = z.enum([
 	"codex",
 	"cursor",
 	"opencode",
+	"antigravity",
 ]);
 export type RunnerType = z.infer<typeof RunnerTypeSchema>;
 
@@ -464,6 +465,21 @@ export const EdgeConfigSchema = z.object({
 
 	/** Global OpenCode runtime config overrides */
 	opencode: OpenCodeConfigSchema.optional(),
+
+	/** Default Antigravity (`agy`) model slug (e.g., "gemini-4-neon-high"). Omit to use the CLI's current default model. */
+	antigravityDefaultModel: z.string().optional(),
+
+	/** Default Antigravity fallback model slug if primary model is unavailable */
+	antigravityDefaultFallbackModel: z.string().optional(),
+
+	/** Default Antigravity reasoning effort level (e.g., "low", "medium", "high", "xhigh", "max") */
+	antigravityEffort: z.string().optional(),
+
+	/** Extra workspace directories passed to `agy --add-dir` (e.g., shared rules/skills workspace; `~/` is expanded) */
+	antigravityAddDirs: z.array(z.string()).optional(),
+
+	/** Custom path to the `agy` binary (defaults to `AGY_BIN` env or `"agy"` on PATH; `~/` is expanded) */
+	antigravityBinaryPath: z.string().optional(),
 
 	/**
 	 * Default runner/harness to use when no runner is specified via labels or description tags.
