@@ -353,6 +353,25 @@ export const LinearWorkspaceConfigSchema = z.object({
 });
 
 /**
+ * Automatic, zero-token housekeeping for worktrees, leftover processes and
+ * issue logs. Every cleanup is opt-in except orphan-process killing.
+ */
+export const WorktreeCleanupConfigSchema = z.object({
+	/** Git-ignored build directory names or relative paths (e.g. "DerivedData", "android/app/build", "node_modules") to delete inside a worktree when a turn finishes and no other session is active there. */
+	postTurnBuildDirs: z.array(z.string().min(1)).optional(),
+	/** Kill leftover background processes referencing the worktree path on turn completion and before worktree deletion. Defaults to true. */
+	killOrphanProcesses: z.boolean().optional(),
+	/** On macOS, delete ~/Library/Developer/Xcode/DerivedData/* subdirs whose info.plist WorkspacePath points inside the worktree (skipped while xcodebuild is running). Defaults to true when cleanup runs. */
+	cleanXcodeDerivedData: z.boolean().optional(),
+	/** Delete <cyrusHome>/logs/<issueDir> folders older than this many days on startup and every 24h. */
+	logRetentionDays: z.number().int().positive().optional(),
+	/** Delete idle worktrees older than this many days when they have no active session, no real uncommitted edits, and no unpushed commits. */
+	staleWorktreeDays: z.number().int().positive().optional(),
+	/** Milliseconds to wait for running sessions to finish naturally when Linear reports a terminal state (prevents self-kill when an agent closes its own issue as Done). Defaults to 0. */
+	terminalGracePeriodMs: z.number().int().nonnegative().optional(),
+});
+
+/**
  * Configuration for a single repository/workspace pair
  */
 export const RepositoryConfigSchema = z.object({
@@ -401,6 +420,19 @@ export const RepositoryConfigSchema = z.object({
 
 	// Repository-specific OpenCode runtime config overrides
 	opencode: OpenCodeConfigSchema.optional(),
+
+	/**
+	 * Name of a concurrency group (see EdgeConfig.concurrencyGroups). Sessions
+	 * of repositories in the same group share that group's session limit on
+	 * top of the global maxConcurrentSessions.
+	 */
+	concurrencyGroup: z.string().min(1).optional(),
+
+	/**
+	 * Overrides worktreeCleanup.postTurnBuildDirs for this repository. An
+	 * empty array disables post-turn build directory deletion here.
+	 */
+	postTurnBuildDirs: z.array(z.string().min(1)).optional(),
 });
 
 /**
@@ -642,6 +674,20 @@ export const EdgeConfigSchema = z.object({
 	maxConcurrentSessions: z.number().int().positive().optional(),
 
 	/**
+	 * Per-group session limits keyed by group name. Repositories join a group
+	 * via `concurrencyGroup`; their sessions wait in FIFO order for a group
+	 * slot before taking a global maxConcurrentSessions slot, so a busy group
+	 * never blocks sessions of other repositories. Hot-reloads like
+	 * maxConcurrentSessions.
+	 */
+	concurrencyGroups: z
+		.record(z.string().min(1), z.number().int().positive())
+		.optional(),
+
+	/** Automatic worktree, orphan-process and log cleanup settings. */
+	worktreeCleanup: WorktreeCleanupConfigSchema.optional(),
+
+	/**
 	 * Whether Cyrus follows along with all subsequent replies in a Slack thread
 	 * it has been @mentioned in (treating each reply as a follow-up prompt).
 	 * When false, Cyrus only responds to explicit @mentions. Defaults to true if
@@ -819,6 +865,7 @@ export type OpenCodeConfigOverrides = z.infer<typeof OpenCodeConfigSchema>;
 export type RepositoryConfig = z.infer<typeof RepositoryConfigSchema>;
 export type EdgeConfig = z.infer<typeof EdgeConfigSchema>;
 export type SandboxConfig = z.infer<typeof SandboxConfigSchema>;
+export type WorktreeCleanupConfig = z.infer<typeof WorktreeCleanupConfigSchema>;
 export type NetworkPolicy = z.infer<typeof NetworkPolicySchema>;
 export type RepositoryConfigPayload = z.infer<
 	typeof RepositoryConfigPayloadSchema

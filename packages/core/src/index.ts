@@ -92,6 +92,7 @@ export type {
 	ToolApprovalMode,
 	UserAccessControlConfig,
 	UserIdentifier,
+	WorktreeCleanupConfig,
 } from "./config-types.js";
 export {
 	EdgeConfigPayloadSchema,
@@ -112,6 +113,7 @@ export {
 	TRUSTED_DOMAINS,
 	UserAccessControlConfigSchema,
 	UserIdentifierSchema,
+	WorktreeCleanupConfigSchema,
 } from "./config-types.js";
 // Constants
 export {

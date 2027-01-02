@@ -18,6 +18,10 @@ import type {
 	Workspace,
 } from "cyrus-core";
 import { createLogger, getDefaultWorktreesDir, type ILogger } from "cyrus-core";
+import {
+	cleanXcodeDerivedData,
+	killWorktreeProcesses,
+} from "./WorktreeCleanupService.js";
 import { WorktreeIncludeService } from "./WorktreeIncludeService.js";
 
 export interface CreateGitWorktreeOptions {
@@ -50,6 +54,16 @@ export interface DeleteWorktreeOptions {
 	 * In multi-repo layouts, it is `<workspace>/<repository.name>/`.
 	 */
 	repositories?: RepositoryConfig[];
+	/**
+	 * Kill leftover processes referencing the workspace after teardown and
+	 * before removal. Defaults to true.
+	 */
+	killOrphanProcesses?: boolean;
+	/**
+	 * On macOS, delete Xcode DerivedData folders built from the workspace.
+	 * Defaults to true.
+	 */
+	cleanXcodeDerivedData?: boolean;
 }
 
 /** Timeout for repo setup scripts (cyrus-setup.*). */
@@ -1008,6 +1022,18 @@ export class GitService {
 			workspacePath,
 			repositories: options.repositories,
 		});
+
+		// Dev servers and watchers left running in the worktree would otherwise
+		// keep files open and survive the deletion as orphans.
+		if (options.killOrphanProcesses !== false) {
+			await killWorktreeProcesses(workspacePath, this.logger);
+		}
+		if (
+			options.cleanXcodeDerivedData !== false &&
+			process.platform === "darwin"
+		) {
+			await cleanXcodeDerivedData(workspacePath, this.logger);
+		}
 
 		// Collect parent repository paths so we can prune stale entries after deletion
 		const parentRepoPaths = new Set<string>();

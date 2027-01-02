@@ -252,3 +252,124 @@ describe("capRunnerStarts", () => {
 		expect(addStreamMessage).toHaveBeenCalledWith("follow-up");
 	});
 });
+
+describe("capRunnerStarts with concurrency groups", () => {
+	it("acquires group slots before the global slot and releases in reverse", async () => {
+		const order: string[] = [];
+		const tracked = (name: string, limit: number) => {
+			const semaphore = new SessionSemaphore(limit);
+			const acquire = semaphore.acquire.bind(semaphore);
+			const release = semaphore.release.bind(semaphore);
+			semaphore.acquire = async () => {
+				await acquire();
+				order.push(`acquire:${name}`);
+			};
+			semaphore.release = () => {
+				order.push(`release:${name}`);
+				release();
+			};
+			return semaphore;
+		};
+		const mobile = tracked("mobile", 1);
+		const global = tracked("global", 2);
+		const { runner, startGate } = fakeRunner(false);
+		const onTurnFinally = vi.fn(() => {
+			order.push("cleanup");
+		});
+
+		const done = capRunnerStarts(runner, [mobile, global], {
+			onTurnFinally,
+		}).start("p");
+		startGate.resolve(sessionInfo("s"));
+		await done;
+
+		expect(order).toEqual([
+			"acquire:mobile",
+			"acquire:global",
+			"cleanup",
+			"release:global",
+			"release:mobile",
+		]);
+	});
+
+	it("runs mobile sessions one at a time without blocking other repositories", async () => {
+		const mobile = new SessionSemaphore(1);
+		const global = new SessionSemaphore(2);
+		const mobileA = fakeRunner(false);
+		const mobileB = fakeRunner(false);
+		const web = fakeRunner(false);
+
+		const aDone = capRunnerStarts(mobileA.runner, [mobile, global]).start("a");
+		const bDone = capRunnerStarts(mobileB.runner, [mobile, global]).start("b");
+		const webDone = capRunnerStarts(web.runner, [global]).start("w");
+		await settled();
+
+		expect(mobileA.started).toHaveBeenCalledOnce();
+		// The queued mobile session waits on its group without taking a global slot…
+		expect(mobileB.started).not.toHaveBeenCalled();
+		// …so the web session still gets the second global slot.
+		expect(web.started).toHaveBeenCalledOnce();
+		expect(global.active).toBe(2);
+		expect(mobile.waiting).toBe(1);
+
+		mobileA.startGate.resolve(sessionInfo("a"));
+		await aDone;
+		await settled();
+		expect(mobileB.started).toHaveBeenCalledOnce();
+
+		mobileB.startGate.resolve(sessionInfo("b"));
+		web.startGate.resolve(sessionInfo("w"));
+		await Promise.all([bDone, webDone]);
+		expect(mobile.active).toBe(0);
+		expect(global.active).toBe(0);
+	});
+
+	it("releases every slot when the runner and the cleanup hook both throw", async () => {
+		const mobile = new SessionSemaphore(1);
+		const global = new SessionSemaphore(1);
+		const { runner, startGate } = fakeRunner(false);
+		vi.spyOn(console, "warn").mockImplementation(() => {});
+		const onTurnFinally = vi.fn(() => {
+			throw new Error("cleanup failed");
+		});
+
+		const done = capRunnerStarts(runner, [mobile, global], {
+			onTurnFinally,
+		}).start("p");
+		startGate.reject(new Error("session crashed"));
+
+		await expect(done).rejects.toThrow("session crashed");
+		expect(onTurnFinally).toHaveBeenCalledOnce();
+		expect(mobile.active).toBe(0);
+		expect(global.active).toBe(0);
+	});
+
+	it("releases already-acquired slots when a later acquire fails", async () => {
+		const mobile = new SessionSemaphore(1);
+		const broken = new SessionSemaphore(1);
+		broken.acquire = () => Promise.reject(new Error("acquire failed"));
+		const { runner, started } = fakeRunner(false);
+		const onTurnFinally = vi.fn();
+
+		await expect(
+			capRunnerStarts(runner, [mobile, broken], { onTurnFinally }).start("p"),
+		).rejects.toThrow("acquire failed");
+		expect(started).not.toHaveBeenCalled();
+		expect(onTurnFinally).not.toHaveBeenCalled();
+		expect(mobile.active).toBe(0);
+	});
+
+	it("names the group limit in queue messages", async () => {
+		const onQueued = vi.fn();
+		const semaphore = new SessionSemaphore(
+			1,
+			onQueued,
+			'concurrency group "mobile" limit',
+		);
+		await semaphore.acquire();
+		void semaphore.acquire();
+		expect(onQueued).toHaveBeenCalledWith(
+			'Session start queued: 1 running at the concurrency group "mobile" limit of 1, 1 waiting',
+		);
+	});
+});

@@ -35,6 +35,7 @@ function fixture() {
 		buildDisallowedTools: vi.fn(() => []),
 		buildSkillSessionContext: vi.fn(),
 		createRunnerForType: vi.fn(() => runner),
+		runnerScopeFor: vi.fn(),
 		savePersistedState: vi.fn().mockResolvedValue(undefined),
 	};
 	const prepare = () =>
