@@ -342,6 +342,7 @@ describe("warm sessions with toolApprovalMode auto", () => {
 			runnerSelectionService: { setConfig: vi.fn() },
 			toolPermissionResolver: { setConfig: vi.fn() },
 			runnerSlots: { setLimit: vi.fn() },
+			groupSlots: new Map(),
 		});
 		worker.startConfigWatcher();
 		const reload = async (newConfig: Record<string, unknown>) => {

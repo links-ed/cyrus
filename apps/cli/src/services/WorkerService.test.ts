@@ -148,6 +148,8 @@ describe("WorkerService", () => {
 			promptDefaults: { debugger: { allowedTools: ["Read"] } },
 			sandbox: { enabled: false },
 			maxConcurrentSessions: 3,
+			concurrencyGroups: { mobile: 1 },
+			worktreeCleanup: { postTurnBuildDirs: ["node_modules"] },
 		});
 
 		// Fixture-completeness tripwire: adding a field to EdgeConfigSchema

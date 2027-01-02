@@ -68,6 +68,8 @@ const RELOAD_MERGED_KEYS = [
 	"defaultDisallowedTools",
 	"issueUpdateTrigger",
 	"maxConcurrentSessions",
+	"concurrencyGroups",
+	"worktreeCleanup",
 	"slackThreadFollowing",
 	"prReviewTrigger",
 	"ciFailureTrigger",
@@ -396,6 +398,9 @@ export class ConfigManager extends EventEmitter {
 				maxConcurrentSessions:
 					parsedConfig.maxConcurrentSessions ??
 					this.config.maxConcurrentSessions,
+				// Removing either field from config.json clears it.
+				concurrencyGroups: parsedConfig.concurrencyGroups,
+				worktreeCleanup: parsedConfig.worktreeCleanup,
 				// Slack thread following: use parsed value if explicitly set,
 				// otherwise keep current or default to true
 				slackThreadFollowing:

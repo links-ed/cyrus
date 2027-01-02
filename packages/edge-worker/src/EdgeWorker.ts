@@ -61,6 +61,7 @@ import type {
 	WebhookIssue,
 } from "cyrus-core";
 import {
+	AgentSessionStatus,
 	CLIIssueTrackerService,
 	CLIRPCServer,
 	createLogger,
@@ -230,7 +231,29 @@ import { LinearActivitySink } from "./sinks/LinearActivitySink.js";
 import { ToolPermissionResolver } from "./ToolPermissionResolver.js";
 import type { AgentSessionData, EdgeWorkerEvents } from "./types.js";
 import { UserAccessControl } from "./UserAccessControl.js";
+import {
+	cleanPostTurnArtifacts,
+	killWorktreeProcesses,
+	reapStaleWorktreesAndLogs,
+} from "./WorktreeCleanupService.js";
 import { ZulipChatAdapter } from "./ZulipChatAdapter.js";
+
+/** Reaper cadence for old issue logs and stale worktrees. */
+const CLEANUP_REAPER_INTERVAL_MS = 24 * 60 * 60 * 1000;
+/** Delay before the first reaper pass so startup is not slowed down. */
+const CLEANUP_REAPER_INITIAL_DELAY_MS = 60 * 1000;
+/** How often the terminal-state grace wait re-checks runner state. */
+const TERMINAL_GRACE_POLL_MS = 250;
+
+/**
+ * What a runner's concurrency caps and post-turn cleanup need to know about
+ * the session it serves. Chat sessions pass none: they only take a global slot.
+ */
+interface RunnerSessionScope {
+	sessionId: string;
+	repositories: readonly RepositoryConfig[];
+	workspacePath?: string;
+}
 
 export declare interface EdgeWorker {
 	on<K extends keyof EdgeWorkerEvents>(
@@ -302,6 +325,10 @@ export class EdgeWorker extends EventEmitter {
 	private runnerSelectionService: RunnerSelectionService;
 	/** Global cap on concurrently executing runner sessions (see maxConcurrentSessions). */
 	private runnerSlots: SessionSemaphore;
+	/** Per-group session caps keyed by group name (see concurrencyGroups). */
+	private groupSlots = new Map<string, SessionSemaphore>();
+	private cleanupReaperTimer: NodeJS.Timeout | null = null;
+	private cleanupReaperStartTimer: NodeJS.Timeout | null = null;
 	private toolPermissionResolver: ToolPermissionResolver;
 	private mcpConfigService: McpConfigService;
 	private runnerConfigBuilder: RunnerConfigBuilder;
@@ -653,6 +680,7 @@ export class EdgeWorker extends EventEmitter {
 			this.config.maxConcurrentSessions ?? Number.POSITIVE_INFINITY,
 			(message) => this.logger.info(message),
 		);
+		this.syncConcurrencyGroups(this.config.concurrencyGroups);
 		this.toolPermissionResolver = new ToolPermissionResolver(
 			this.config,
 			this.logger,
@@ -815,6 +843,7 @@ export class EdgeWorker extends EventEmitter {
 		// Start shared application server (this also starts Cloudflare tunnel if CLOUDFLARE_TOKEN is set)
 		await this.sharedApplicationServer.start();
 		this.deviceHeartbeat.start();
+		this.ensureCleanupReaper();
 	}
 
 	/**
@@ -1094,7 +1123,11 @@ export class EdgeWorker extends EventEmitter {
 		return async () => {
 			if (session.agentRunner?.isRunning())
 				throw new Error(`${label} session became busy`);
-			const resumed = this.createRunnerForType(runnerType, config);
+			const resumed = this.createRunnerForType(
+				runnerType,
+				config,
+				this.runnerScopeFor(session, [repository]),
+			);
 			this.agentSessionManager.addAgentRunner(session.id, resumed);
 			await this.savePersistedState();
 			await resumed.start(prompt);
@@ -2137,7 +2170,11 @@ export class EdgeWorker extends EventEmitter {
 				}
 			};
 
-			runner = this.createRunnerForType(runnerType, runnerConfig);
+			runner = this.createRunnerForType(
+				runnerType,
+				runnerConfig,
+				this.runnerScopeFor(session, [repository]),
+			);
 
 			// Store the runner in the session manager
 			agentSessionManager.addAgentRunner(githubSessionId, runner);
@@ -2751,7 +2788,11 @@ ${taskSection}`;
 					"gitlab", // sessionPlatform → uses githubMcpConfigs override
 				);
 
-			const runner = this.createRunnerForType(runnerType, runnerConfig);
+			const runner = this.createRunnerForType(
+				runnerType,
+				runnerConfig,
+				this.runnerScopeFor(session, [repository]),
+			);
 
 			// Store the runner in the session manager
 			agentSessionManager.addAgentRunner(gitlabSessionId, runner);
@@ -3135,6 +3176,7 @@ ${taskSection}`;
 	 */
 	async stop(): Promise<void> {
 		this.deviceHeartbeat.stop();
+		this.stopCleanupReaper();
 		// Stop config file watcher
 		await this.configManager.stop();
 		this.planeIssueTracker?.dispose();
@@ -3370,6 +3412,8 @@ ${taskSection}`;
 				this.runnerSlots.setLimit(
 					changes.newConfig.maxConcurrentSessions ?? Number.POSITIVE_INFINITY,
 				);
+				this.syncConcurrencyGroups(changes.newConfig.concurrencyGroups);
+				this.ensureCleanupReaper();
 			},
 		);
 		this.configManager.startConfigWatcher();
@@ -4015,10 +4059,31 @@ ${taskSection}`;
 		);
 
 		const issueId = message.workItemId;
-
-		// Stop all active sessions for this issue
 		const sessions = this.agentSessionManager.getSessionsByIssueId(issueId);
-		for (const session of sessions) {
+
+		// An agent closing its own issue triggers this within milliseconds,
+		// while it is still writing its final response. Give running sessions
+		// a chance to finish on their own before force-stopping them.
+		const graceMs = this.config.worktreeCleanup?.terminalGracePeriodMs ?? 0;
+		const running = sessions.filter((session) =>
+			session.agentRunner?.isRunning(),
+		);
+		if (graceMs > 0 && running.length > 0) {
+			this.logger.info(
+				`Waiting up to ${graceMs}ms for ${running.length} running session(s) of ${message.workItemIdentifier} to finish`,
+			);
+			await this.waitForSessionsToFinish(running, graceMs);
+		}
+
+		// Without a grace period every session is stopped (historical
+		// behavior). With one, only sessions still running are; those that
+		// finished naturally get no stop() and no "Session stopped" notice.
+		const toStop = new Set(
+			graceMs > 0
+				? running.filter((session) => session.agentRunner?.isRunning())
+				: sessions,
+		);
+		for (const session of toStop) {
 			this.logger.info(
 				`Stopping agent runner for ${message.workItemIdentifier} (issue terminal)`,
 			);
@@ -4027,12 +4092,14 @@ ${taskSection}`;
 		}
 
 		// Post a response activity to each stopped session's Linear thread,
-		// then remove the session so subsequent prompts don't find stale state.
+		// then remove every session so subsequent prompts don't find stale state.
 		for (const session of sessions) {
-			await this.agentSessionManager.createResponseActivity(
-				session.id,
-				`Session stopped — ${message.workItemIdentifier} was marked as Done or Canceled.`,
-			);
+			if (toStop.has(session)) {
+				await this.agentSessionManager.createResponseActivity(
+					session.id,
+					`Session stopped — ${message.workItemIdentifier} was marked as Done or Canceled.`,
+				);
+			}
 			this.agentSessionManager.removeSession(session.id);
 		}
 
@@ -4054,11 +4121,56 @@ ${taskSection}`;
 		// Delete worktrees for this issue, keyed by the Linear issue identifier.
 		await this.gitService.deleteWorktree(message.workItemIdentifier, {
 			repositories: teardownRepositories,
+			killOrphanProcesses: this.config.worktreeCleanup?.killOrphanProcesses,
+			cleanXcodeDerivedData: this.config.worktreeCleanup?.cleanXcodeDerivedData,
 		});
 
 		this.logger.info(
-			`Completed cleanup for ${message.workItemIdentifier}: stopped ${sessions.length} session(s)`,
+			`Completed cleanup for ${message.workItemIdentifier}: stopped ${toStop.size} of ${sessions.length} session(s)`,
 		);
+	}
+
+	/**
+	 * Resolve once every given session has stopped running or `timeoutMs`
+	 * elapses. Completion arrives via the registry's `sessionCompleted` event
+	 * when available; polling covers runners that only flip `isRunning()`.
+	 */
+	private async waitForSessionsToFinish(
+		sessions: readonly CyrusAgentSession[],
+		timeoutMs: number,
+	): Promise<void> {
+		const pending = new Set(
+			sessions
+				.filter((session) => session.agentRunner?.isRunning())
+				.map((session) => session.id),
+		);
+		if (pending.size === 0) return;
+
+		let finish: () => void = () => {};
+		const done = new Promise<void>((resolve) => {
+			finish = resolve;
+		});
+		const refresh = () => {
+			for (const session of sessions) {
+				if (!session.agentRunner?.isRunning()) pending.delete(session.id);
+			}
+			if (pending.size === 0) finish();
+		};
+		const onCompleted = (sessionId: string) => {
+			pending.delete(sessionId);
+			refresh();
+		};
+
+		this.globalSessionRegistry.on("sessionCompleted", onCompleted);
+		const poll = setInterval(refresh, TERMINAL_GRACE_POLL_MS);
+		const timeout = setTimeout(finish, timeoutMs);
+		try {
+			await done;
+		} finally {
+			this.globalSessionRegistry.off("sessionCompleted", onCompleted);
+			clearInterval(poll);
+			clearTimeout(timeout);
+		}
 	}
 
 	// ============================================================================
@@ -5485,7 +5597,11 @@ ${request.trim() || "(No instructions supplied. Ask for clarification before mak
 				"linear",
 			);
 			if (signal.aborted) return;
-			const runner = this.createRunnerForType(runnerType, config);
+			const runner = this.createRunnerForType(
+				runnerType,
+				config,
+				this.runnerScopeFor(session, [repository]),
+			);
 			this.agentSessionManager.addAgentRunner(sessionId, runner);
 			await this.savePersistedState();
 			if (signal.aborted) return;
@@ -5895,7 +6011,11 @@ ${request.trim() || "(No instructions supplied. Ask for clarification before mak
 				`Label-based runner selection for new session: ${runnerType} (session ${sessionId})`,
 			);
 
-			const runner = this.createRunnerForType(runnerType, runnerConfig);
+			const runner = this.createRunnerForType(
+				runnerType,
+				runnerConfig,
+				this.runnerScopeFor(session, repositories),
+			);
 
 			// Store runner by comment ID
 			agentSessionManager.addAgentRunner(sessionId, runner);
@@ -6724,16 +6844,232 @@ ${request.trim() || "(No instructions supplied. Ask for clarification before mak
 	 * Every runner is wrapped so its `start()`/`startStreaming()` hold a
 	 * global concurrency slot for the session's lifetime — this is the single
 	 * choke point that makes `maxConcurrentSessions` cover Linear, GitHub,
-	 * GitLab, and chat sessions alike.
+	 * GitLab, and chat sessions alike. With a `scope`, the runner also waits
+	 * for its repositories' concurrency-group slots and runs post-turn
+	 * worktree cleanup when each turn ends.
 	 */
 	private createRunnerForType(
 		runnerType: RunnerType,
 		config: AgentRunnerConfig,
+		scope?: RunnerSessionScope,
 	): IAgentRunner {
+		const runner = this.buildRunnerForType(runnerType, config);
+		if (!scope) return capRunnerStarts(runner, this.runnerSlots);
 		return capRunnerStarts(
-			this.buildRunnerForType(runnerType, config),
-			this.runnerSlots,
+			runner,
+			[...this.resolveGroupSlots(scope.repositories), this.runnerSlots],
+			{ onTurnFinally: () => this.runPostTurnCleanup(scope) },
 		);
+	}
+
+	/** Scope for a session's runner: its configured repositories and workspace. */
+	private runnerScopeFor(
+		session: CyrusAgentSession,
+		fallbackRepositories: readonly RepositoryConfig[],
+	): RunnerSessionScope {
+		// Older persisted sessions may predate `repositories`.
+		const sessionRepositories = (session.repositories ?? [])
+			.map((context) => this.repositories.get(context.repositoryId))
+			.filter((repo): repo is RepositoryConfig => repo !== undefined);
+		return {
+			sessionId: session.id,
+			repositories:
+				sessionRepositories.length > 0
+					? sessionRepositories
+					: fallbackRepositories,
+			workspacePath: session.workspace?.path,
+		};
+	}
+
+	/**
+	 * Group semaphores for the given repositories, sorted by group name so
+	 * every session acquires them in the same order (no lock-order deadlock).
+	 */
+	private resolveGroupSlots(
+		repositories: readonly RepositoryConfig[],
+	): SessionSemaphore[] {
+		const groups = [
+			...new Set(
+				repositories
+					.map((repo) => repo.concurrencyGroup)
+					.filter((group): group is string => Boolean(group)),
+			),
+		].sort();
+		const slots: SessionSemaphore[] = [];
+		for (const group of groups) {
+			const slot = this.groupSlots.get(group);
+			if (slot) {
+				slots.push(slot);
+			} else {
+				this.logger.warn(
+					`Repository concurrencyGroup "${group}" has no limit in concurrencyGroups; ignoring it`,
+				);
+			}
+		}
+		return slots;
+	}
+
+	/**
+	 * Create or update group semaphores from config. Removed groups are kept
+	 * but uncapped so runners already holding them release cleanly.
+	 */
+	private syncConcurrencyGroups(
+		groups: Record<string, number> | undefined,
+	): void {
+		const configured = groups ?? {};
+		for (const [group, limit] of Object.entries(configured)) {
+			const slot = this.groupSlots.get(group);
+			if (slot) {
+				slot.setLimit(limit);
+			} else {
+				this.groupSlots.set(
+					group,
+					new SessionSemaphore(
+						limit,
+						(message) => this.logger.info(message),
+						`concurrency group "${group}" limit`,
+					),
+				);
+			}
+		}
+		for (const [group, slot] of this.groupSlots) {
+			if (!(group in configured)) slot.setLimit(Number.POSITIVE_INFINITY);
+		}
+	}
+
+	/**
+	 * After a turn: kill leftover processes and delete configured git-ignored
+	 * build directories in the session's worktree, unless another running
+	 * session still uses it. Never throws.
+	 */
+	private async runPostTurnCleanup(scope: RunnerSessionScope): Promise<void> {
+		const { workspacePath } = scope;
+		if (!workspacePath) return;
+		const cleanup = this.config.worktreeCleanup;
+		const killOrphans = cleanup?.killOrphanProcesses !== false;
+		const buildDirs = this.resolvePostTurnBuildDirs(scope.repositories);
+		if (!killOrphans && buildDirs.length === 0) return;
+
+		try {
+			// Sessions without a worktree run in the repository checkout itself;
+			// its processes and build output belong to the user, not Cyrus.
+			const workspace = resolvePath(workspacePath);
+			const isRepositoryCheckout = [...this.repositories.values()].some(
+				(repo) => {
+					const repoPath = resolvePath(repo.repositoryPath);
+					return repoPath === workspace || repoPath.startsWith(`${workspace}/`);
+				},
+			);
+			if (isRepositoryCheckout) return;
+			if (this.isWorkspaceInUse(workspace, scope.sessionId)) return;
+
+			if (killOrphans) {
+				await killWorktreeProcesses(workspace, this.logger);
+			}
+			if (buildDirs.length > 0) {
+				await cleanPostTurnArtifacts(workspace, buildDirs, {
+					cleanXcodeDerivedData: cleanup?.cleanXcodeDerivedData,
+					logger: this.logger,
+				});
+			}
+		} catch (error) {
+			this.logger.warn(
+				`Post-turn cleanup failed for ${workspacePath}: ${(error as Error).message}`,
+			);
+		}
+	}
+
+	/** Repo-level postTurnBuildDirs wins over the global list; [] disables it. */
+	private resolvePostTurnBuildDirs(
+		repositories: readonly RepositoryConfig[],
+	): string[] {
+		const globalDirs = this.config.worktreeCleanup?.postTurnBuildDirs ?? [];
+		const dirs = new Set<string>();
+		for (const repo of repositories) {
+			for (const dir of repo.postTurnBuildDirs ?? globalDirs) dirs.add(dir);
+		}
+		return [...dirs];
+	}
+
+	/** Whether any other session with a running runner works in `workspacePath`. */
+	private isWorkspaceInUse(workspacePath: string, exceptSessionId: string) {
+		return this.agentSessionManager.getAllSessions().some((session) => {
+			if (session.id === exceptSessionId) return false;
+			if (!session.agentRunner?.isRunning()) return false;
+			const other = session.workspace?.path;
+			if (!other) return false;
+			const resolved = resolvePath(other);
+			return (
+				resolved === workspacePath ||
+				resolved.startsWith(`${workspacePath}/`) ||
+				workspacePath.startsWith(`${resolved}/`)
+			);
+		});
+	}
+
+	/**
+	 * Start the log/stale-worktree reaper once either retention setting is
+	 * configured: a first pass shortly after startup, then daily. Timers are
+	 * unref'd so they never keep the process alive.
+	 */
+	private ensureCleanupReaper(): void {
+		if (this.cleanupReaperTimer) return;
+		const cleanup = this.config.worktreeCleanup;
+		if (!cleanup?.logRetentionDays && !cleanup?.staleWorktreeDays) return;
+
+		const run = () => {
+			void this.runCleanupReaper();
+		};
+		this.cleanupReaperStartTimer = setTimeout(
+			run,
+			CLEANUP_REAPER_INITIAL_DELAY_MS,
+		);
+		this.cleanupReaperStartTimer.unref();
+		this.cleanupReaperTimer = setInterval(run, CLEANUP_REAPER_INTERVAL_MS);
+		this.cleanupReaperTimer.unref();
+	}
+
+	private stopCleanupReaper(): void {
+		if (this.cleanupReaperStartTimer)
+			clearTimeout(this.cleanupReaperStartTimer);
+		if (this.cleanupReaperTimer) clearInterval(this.cleanupReaperTimer);
+		this.cleanupReaperStartTimer = null;
+		this.cleanupReaperTimer = null;
+	}
+
+	private async runCleanupReaper(): Promise<void> {
+		// Re-read config each pass so hot-reloaded retention settings apply.
+		const cleanup = this.config.worktreeCleanup;
+		if (!cleanup?.logRetentionDays && !cleanup?.staleWorktreeDays) return;
+
+		const activeWorkspacePaths = new Set<string>();
+		const activeIssueIdentifiers = new Set<string>();
+		for (const session of this.agentSessionManager.getAllSessions()) {
+			const active =
+				session.status === AgentSessionStatus.Active ||
+				session.agentRunner?.isRunning() === true;
+			if (!active) continue;
+			if (session.workspace?.path) {
+				activeWorkspacePaths.add(session.workspace.path);
+			}
+			const identifier =
+				session.issueContext?.issueIdentifier ?? session.issue?.identifier;
+			if (identifier) activeIssueIdentifiers.add(identifier);
+		}
+
+		try {
+			await reapStaleWorktreesAndLogs({
+				cyrusHome: this.cyrusHome,
+				activeWorkspacePaths,
+				activeIssueIdentifiers,
+				logRetentionDays: cleanup.logRetentionDays,
+				staleWorktreeDays: cleanup.staleWorktreeDays,
+				gitService: this.gitService,
+				logger: this.logger,
+			});
+		} catch (error) {
+			this.logger.warn(`Cleanup reaper failed: ${(error as Error).message}`);
+		}
 	}
 
 	private buildRunnerForType(
@@ -8878,7 +9214,11 @@ ${input.userComment}
 			);
 
 		// Create the appropriate runner based on session state
-		const runner = this.createRunnerForType(runnerType, runnerConfig);
+		const runner = this.createRunnerForType(
+			runnerType,
+			runnerConfig,
+			this.runnerScopeFor(session, [repository]),
+		);
 
 		// Store runner
 		agentSessionManager.addAgentRunner(sessionId, runner);

@@ -517,6 +517,17 @@
 							}
 						},
 						"additionalProperties": false
+					},
+					"concurrencyGroup": {
+						"type": "string",
+						"minLength": 1
+					},
+					"postTurnBuildDirs": {
+						"type": "array",
+						"items": {
+							"type": "string",
+							"minLength": 1
+						}
 					}
 				},
 				"required": [
@@ -732,6 +743,52 @@
 			"type": "integer",
 			"exclusiveMinimum": 0,
 			"maximum": 9007199254740991
+		},
+		"concurrencyGroups": {
+			"type": "object",
+			"propertyNames": {
+				"type": "string",
+				"minLength": 1
+			},
+			"additionalProperties": {
+				"type": "integer",
+				"exclusiveMinimum": 0,
+				"maximum": 9007199254740991
+			}
+		},
+		"worktreeCleanup": {
+			"type": "object",
+			"properties": {
+				"postTurnBuildDirs": {
+					"type": "array",
+					"items": {
+						"type": "string",
+						"minLength": 1
+					}
+				},
+				"killOrphanProcesses": {
+					"type": "boolean"
+				},
+				"cleanXcodeDerivedData": {
+					"type": "boolean"
+				},
+				"logRetentionDays": {
+					"type": "integer",
+					"exclusiveMinimum": 0,
+					"maximum": 9007199254740991
+				},
+				"staleWorktreeDays": {
+					"type": "integer",
+					"exclusiveMinimum": 0,
+					"maximum": 9007199254740991
+				},
+				"terminalGracePeriodMs": {
+					"type": "integer",
+					"minimum": 0,
+					"maximum": 9007199254740991
+				}
+			},
+			"additionalProperties": false
 		},
 		"slackThreadFollowing": {
 			"type": "boolean"

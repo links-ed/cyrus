@@ -7,6 +7,9 @@ All notable changes to this project will be documented in this file.
 ### Added
 
 - Added Google Antigravity CLI (`agy`) as a first-class execution harness (`defaultRunner: "antigravity"`, `[agent=antigravity]` / `[agent=agy]`, label routing, per-session workspace MCP config, `--add-dir` shared workspace paths, `--effort`, and `--conversation` session resume).
+- Added per-group session limits: set `concurrencyGroups` (e.g. `{ "mobile": 1 }`) and `concurrencyGroup` on repositories so their sessions run one at a time in FIFO order, while other repositories keep using the remaining `maxConcurrentSessions` slots.
+- Added automatic worktree cleanup (`worktreeCleanup`): leftover dev servers and other processes started in a worktree are stopped when a turn ends and before the worktree is deleted; optional deletion of git-ignored build folders after each turn (`postTurnBuildDirs`, per-repository override) and matching Xcode DerivedData on macOS; and daily pruning of old issue logs (`logRetentionDays`) and idle, fully pushed worktrees (`staleWorktreeDays`).
+- Added `worktreeCleanup.terminalGracePeriodMs`: when an issue is marked Done or Canceled while its session is still finishing (for example, the agent closed its own issue), Cyrus waits for the session to finish instead of interrupting it and posting "Session stopped".
 
 ### Fixed
 
